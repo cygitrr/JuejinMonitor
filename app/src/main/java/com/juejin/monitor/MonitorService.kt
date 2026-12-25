@@ -68,6 +68,14 @@ class MonitorService : Service() {
             a to runCatching { Api.fetch(a.name, a.cookie) { Accounts.updateCookie(this, a, it) } }
         } }).map { it.get() }
         // 拿不到数据的账号，逐个用网页真正刷新
+        if (!stopped) {
+    val ready = first.mapNotNull { (a, r) ->
+        r.getOrNull()?.takeIf { list -> list.any { it.total > 0 } }?.let { a.name to it }
+    }.toMap()
+    last = last.filter { it.account !in ready } + ready.values.flatten()
+    accStatus = accStatus + ready.keys.associateWith { "正常" }
+    ui.post { listener?.invoke() }
+}
         val results = first.map { (a, r) ->
             if (stopped || r.getOrNull()?.any { it.total > 0 } == true) return@map a to r
             val cur = Accounts.all(this).firstOrNull { it.name == a.name } ?: return@map a to r
