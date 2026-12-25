@@ -1,6 +1,4 @@
 package com.juejin.monitor
-
-import android.annotation.SuppressLint
 import android.os.Bundle
 import android.webkit.CookieManager
 import android.webkit.WebView
@@ -8,63 +6,62 @@ import android.webkit.WebViewClient
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 
-/** 添加账号：先清空网页 cookie → 登录 → 输入备注名 → 保存该账号 cookie */
 class LoginActivity : AppCompatActivity() {
-    @SuppressLint("SetJavaScriptEnabled")
+    private val cm = CookieManager.getInstance()
+    private var web: WebView? = null
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        WebRefresh.uiEnter()
         title = "添加账号"
-        val cm = CookieManager.getInstance()
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val bar = LinearLayout(this)
-        val name = EditText(this).apply { hint = "备注名（留空=用账号名）"; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
-        val save = Button(this).apply { text = "登录完成，保存" }
-        bar.addView(name); bar.addView(save); root.addView(bar)
-        val bar2 = LinearLayout(this)
-        val goLogin = Button(this).apply { text = "打开百度登录页" }
-        val goHome = Button(this).apply { text = "回掘金首页" }
-        bar2.addView(goLogin); bar2.addView(goHome); root.addView(bar2)
-        val w = WebView(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) }
-        w.settings.javaScriptEnabled = true
-        w.settings.domStorageEnabled = true
-        // 电脑版网页：整页缩放到屏幕宽度，可双指放大
-        w.settings.useWideViewPort = true
-        w.settings.loadWithOverviewMode = true
-        w.settings.setSupportZoom(true)
-        w.settings.builtInZoomControls = true
-        w.settings.displayZoomControls = false
-        w.settings.javaScriptCanOpenWindowsAutomatically = true
-        w.settings.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
-        cm.setAcceptCookie(true); cm.setAcceptThirdPartyCookies(w, true)
+        val w = WebView(this).also { web = it }
+        WebRefresh.setup(w)
         w.webViewClient = object : WebViewClient() {
             override fun onPageFinished(v: WebView?, url: String?) {
-                cm.flush()
-                // 百度登录成功后会跳回掘金，自动提示保存
-                if (url != null && url.contains("juejin.baidu.com") && (cm.getCookie(Api.BASE) ?: "").contains("BDUSS"))
-                    title = "已登录 ✓ 填备注名后点保存"
+                if (url?.startsWith(Api.BASE) == true && "BDUSS=" in cm.getCookie(Api.BASE).orEmpty())
+                    title = "已登录 ✓ 请点保存"
             }
         }
         val loginUrl = "https://passport.baidu.com/v2/?login&tpl=map&u=http%3A//juejin.baidu.com"
-        goLogin.setOnClickListener { w.loadUrl(loginUrl) }
-        goHome.setOnClickListener { w.loadUrl("https://juejin.baidu.com/juejin/indexin") }
-        root.addView(w); setContentView(root)
-        cm.removeAllCookies { w.loadUrl(loginUrl) }
+        val name = EditText(this).apply { hint = "备注名（留空=账号名）" }
+        val save = Button(this).apply { text = "保存" }
         save.setOnClickListener {
-            cm.flush()
-            val ck = cm.getCookie(Api.BASE) ?: ""
-            if (!ck.contains("BDUSS")) { Toast.makeText(this, "还没登录成功", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
+            val ck = cm.getCookie(Api.BASE).orEmpty()
+            if ("BDUSS=" !in ck) {
+                Toast.makeText(this, "还没登录成功", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             save.isEnabled = false
             val typed = name.text.toString().trim()
             Thread {
-                // 备注名留空就自动用百度账号名
-                val real = Api.fetchUserName(ck)
-                val n = typed.ifBlank { real ?: ("账号" + (Accounts.all(this).size + 1)) }
+                val n = typed.ifBlank { Api.fetchUserName(ck) ?: "账号${Accounts.all(this).size + 1}" }
                 Accounts.upsert(this, Account(n, ck))
-                runOnUiThread {
-                    cm.removeAllCookies(null)
-                    Toast.makeText(this, "已保存：$n", Toast.LENGTH_SHORT).show(); finish()
-                }
+                runOnUiThread { Toast.makeText(this, "已保存：$n", Toast.LENGTH_SHORT).show(); finish() }
             }.start()
         }
+        val top = LinearLayout(this).apply {
+            addView(name, LinearLayout.LayoutParams(0, -2, 1f)); addView(save)
+        }
+        val bar = LinearLayout(this).apply {
+            addView(Button(context).apply { text = "百度登录页"; setOnClickListener { w.loadUrl(loginUrl) } })
+            addView(Button(context).apply { text = "掘金首页"; setOnClickListener { w.loadUrl(Api.HOME) } })
+        }
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(top); addView(bar)
+            addView(w, LinearLayout.LayoutParams(-1, 0, 1f))
+        })
+        cm.removeAllCookies { if (!isFinishing && !isDestroyed) w.loadUrl(loginUrl) }
+    }
+
+    override fun onPause() {
+        if (isFinishing) { web?.stopLoading(); cm.removeAllCookies(null) }
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        web?.destroy(); web = null
+        WebRefresh.uiExit()
+        super.onDestroy()
     }
 }
