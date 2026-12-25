@@ -15,7 +15,6 @@ class LoginActivity : AppCompatActivity() {
         super.onCreate(b)
         title = "添加账号"
         val cm = CookieManager.getInstance()
-        cm.removeAllCookies(null); cm.flush()          // 保证是全新登录，不串号
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val bar = LinearLayout(this)
         val name = EditText(this).apply { hint = "备注名（留空=用账号名）"; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
@@ -49,7 +48,7 @@ class LoginActivity : AppCompatActivity() {
         goLogin.setOnClickListener { w.loadUrl(loginUrl) }
         goHome.setOnClickListener { w.loadUrl("https://juejin.baidu.com/juejin/indexin") }
         root.addView(w); setContentView(root)
-        w.loadUrl(loginUrl)
+        cm.removeAllCookies { w.loadUrl(loginUrl) }
         save.setOnClickListener {
             cm.flush()
             val ck = cm.getCookie(Api.BASE) ?: ""
