@@ -1,24 +1,23 @@
 package com.juejin.monitor
-
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
 data class Account(val name: String, val cookie: String, val enabled: Boolean = true)
 
-/** 每个账号单独保存自己的 cookie，互不干扰 */
 object Accounts {
     private fun sp(c: Context) = c.getSharedPreferences("accounts", Context.MODE_PRIVATE)
-    fun all(c: Context): List<Account> {
+    @Synchronized fun all(c: Context): List<Account> {
         val a = JSONArray(sp(c).getString("list", "[]"))
-        return (0 until a.length()).map { val o = a.getJSONObject(it)
-            Account(o.getString("name"), o.getString("cookie"), o.optBoolean("enabled", true)) }
+        return List(a.length()) { a.getJSONObject(it).run { Account(getString("name"), getString("cookie"), optBoolean("enabled", true)) } }
     }
-    private fun save(c: Context, l: List<Account>) {
-        val a = JSONArray(); l.forEach { a.put(JSONObject().put("name", it.name).put("cookie", it.cookie).put("enabled", it.enabled)) }
-        sp(c).edit().putString("list", a.toString()).apply()
+    private fun save(c: Context, l: List<Account>) = sp(c).edit().putString("list", JSONArray(l.map {
+        JSONObject().put("name", it.name).put("cookie", it.cookie).put("enabled", it.enabled)
+    }).toString()).apply()
+    @Synchronized fun upsert(c: Context, a: Account) = save(c, all(c).filter { it.name != a.name } + a)
+    @Synchronized fun remove(c: Context, name: String) = save(c, all(c).filter { it.name != name })
+    @Synchronized fun setEnabled(c: Context, name: String, v: Boolean) = save(c, all(c).map { if (it.name == name) it.copy(enabled = v) else it })
+    @Synchronized fun updateCookie(c: Context, old: Account, ck: String) {
+        if (ck != old.cookie) save(c, all(c).map { if (it.name == old.name && it.cookie == old.cookie) it.copy(cookie = ck) else it })
     }
-    fun upsert(c: Context, acc: Account) = save(c, all(c).filter { it.name != acc.name } + acc)
-    fun remove(c: Context, name: String) = save(c, all(c).filter { it.name != name })
-    fun setEnabled(c: Context, name: String, v: Boolean) = save(c, all(c).map { if (it.name == name) it.copy(enabled = v) else it })
 }
