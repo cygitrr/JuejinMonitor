@@ -46,7 +46,7 @@ object Api {
         return Page(d?.let { parse(account, it) } ?: emptyList(), merge(cookie, c))
     }
 
-    private fun parse(account: String, d: JSONObject) = AREAS.flatMap { (key, area) ->
+    fun parse(account: String, d: JSONObject) = AREAS.flatMap { (key, area) ->
         val a = d.optJSONArray(key)
         List(a?.length() ?: 0) { i ->
             val o = a!!.getJSONObject(i)
