@@ -5,6 +5,8 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.*
 import androidx.core.app.NotificationCompat
+import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 
@@ -22,6 +24,8 @@ class MonitorService : Service() {
     private val h by lazy { Handler(thread.looper) }
     private val ui = Handler(Looper.getMainLooper())
     private val alerted = HashSet<String>()
+    private var fails = 0
+    @Volatile private var stopped = false
     private lateinit var wl: PowerManager.WakeLock
     private val nm by lazy { getSystemService(NotificationManager::class.java) }
     override fun onBind(i: Intent?): IBinder? = null
@@ -50,20 +54,43 @@ class MonitorService : Service() {
     private val poll = object : Runnable {
         override fun run() {
             runCatching { refresh() }
-            if (running) { h.removeCallbacks(this); h.postDelayed(this, Prefs.interval(this@MonitorService) * 1000L) }
+            if (stopped) return
+            var delay = Prefs.interval(this@MonitorService) * 1000L
+            // 失败后 10、20、40 秒…重试，最长不超过刷新间隔
+            if (fails > 0) delay = minOf(delay, 10_000L shl minOf(fails - 1, 6))
+            h.removeCallbacks(this); h.postDelayed(this, delay)
         }
     }
 
     private fun refresh() {
         val accs = Accounts.all(this).filter { it.enabled }
-        val results = io.invokeAll(accs.map { a -> Callable { a to runCatching { Api.fetch(a.name, a.cookie) } } }).map { it.get() }
-        if (!running) return
+        val first = io.invokeAll(accs.map { a -> Callable {
+            a to runCatching { Api.fetch(a.name, a.cookie) { Accounts.updateCookie(this, a, it) } }
+        } }).map { it.get() }
+        // 拿不到数据的账号，逐个用网页真正刷新
+        val results = first.map { (a, r) ->
+            if (stopped || r.getOrNull()?.any { it.total > 0 } == true) return@map a to r
+            val cur = Accounts.all(this).firstOrNull { it.name == a.name } ?: return@map a to r
+            val page = WebRefresh.load(this, cur.cookie) ?: return@map a to r
+            a to when {
+                page.loggedOut -> Result.failure(Api.NotLoggedIn())
+                page.json != null -> runCatching {
+                    if ("BDUSS=" in page.cookie) Accounts.updateCookie(this, cur, page.cookie)
+                    Api.parse(a.name, JSONObject(page.json))
+                }
+                r.isSuccess -> r
+                else -> Result.failure(IOException("网页刷新后仍无数据"))
+            }
+        }
+        if (stopped) return
+        fails = if (results.any { val e = it.second.exceptionOrNull(); e != null && e !is Api.NotLoggedIn }) fails + 1 else 0
+
         val all = mutableListOf<Task>(); val states = HashMap<String, String>()
-        for ((a, r) in results) r.onSuccess { (tasks, ck) ->
-            Accounts.updateCookie(this, a, ck); all += tasks; states[a.name] = "正常"
+        for ((a, r) in results) r.onSuccess { tasks ->
+            all += tasks; states[a.name] = "正常"
         }.onFailure { e ->
-            all += last.filter { it.account == a.name }   // 保留上次数据
-            states[a.name] = if (e is Api.NotLoggedIn) "⚠ 已退出，请重新添加" else "暂未获取到，下轮重试"
+            all += last.filter { it.account == a.name }
+            states[a.name] = if (e is Api.NotLoggedIn) "⚠ 已退出，请重新添加" else "获取失败：${e.message}，稍后重试"
         }
         last = all; accStatus = states
         val bells = Prefs.bells(this)
@@ -94,8 +121,10 @@ class MonitorService : Service() {
         .setContentText(status).setOngoing(true).setContentIntent(openApp()).build()
 
     override fun onDestroy() {
-        running = false; status = "启动中…"
-        h.removeCallbacksAndMessages(null); thread.quitSafely(); io.shutdownNow(); wl.release()
+        stopped = true; running = false
+        status = "启动中…"; accStatus = emptyMap()
+        h.removeCallbacksAndMessages(null); thread.quitSafely(); io.shutdownNow()
+        WebRefresh.cancel(); wl.release()
         listener?.invoke()
         super.onDestroy()
     }
