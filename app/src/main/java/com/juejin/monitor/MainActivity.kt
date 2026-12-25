@@ -11,6 +11,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -33,7 +34,7 @@ class MainActivity : AppCompatActivity() {
         text = s; textSize = size; setTextColor(color); if (bold) typeface = Typeface.DEFAULT_BOLD
     }
     private fun LinearLayout.fill(v: TextView) = addView(v, LinearLayout.LayoutParams(0, -2, 1f))
-    private fun LinearLayout.card(v: android.view.View) =
+    private fun LinearLayout.card(v: View) =
         addView(v, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, dp(12)) })
     private fun number(v: Int) = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER; setText(v.toString()) }
     private fun service() = Intent(this, MonitorService::class.java)
